@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import QPointF
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication
 
 from screenmarker.model import Annotation, Tool
 
 
 @pytest.fixture(scope="session", autouse=True)
 def qt_app():
-    app = QGuiApplication.instance() or QGuiApplication([])
+    app = QApplication.instance() or QApplication([])
     yield app
 
 

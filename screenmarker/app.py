@@ -6,14 +6,15 @@ import argparse
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication
 
 from .hotkeys import GlobalHotkeys
 from .model import Tool
 from .overlay import Overlay
-from .toolbar import PALETTE, TOOL_ORDER, Toolbar
+from .theme import PALETTE
+from .toolbar import TOOL_ORDER, Toolbar
 
 APP_NAME = "ScreenMarker"
 
@@ -27,29 +28,34 @@ def default_screenshot_dir() -> Path:
     return pictures / "ScreenMarker"
 
 
-class ScreenMarker:
+class ScreenMarker(QObject):
     """Conecta la superposición de dibujo con la barra de herramientas."""
 
     def __init__(self, screenshot_dir: Path) -> None:
+        super().__init__()
         self.screenshot_dir = screenshot_dir
         self.overlay = Overlay()
         self.toolbar = Toolbar()
         self.last_screenshot: Path | None = None
+        self._capturing = False
+        self._shortcuts: list[QShortcut] = []
+        self._typing_shortcuts: list[QShortcut] = []
 
         self._connect_toolbar()
         self._register_shortcuts()
         self.overlay.state_changed.connect(self._sync)
+        self.overlay.editing_changed.connect(self._on_editing_changed)
 
         # Algunos gestores de ventanas colocan la ventana activa encima de la
         # superposición al hacer clic en modo "pasar clics"; este temporizador la
         # mantiene visible por encima del resto.
-        self._keep_on_top = QTimer()
+        self._keep_on_top = QTimer(self)
         self._keep_on_top.setInterval(700)
         self._keep_on_top.timeout.connect(self._raise_windows)
         self._keep_on_top.start()
 
         self.hotkeys = GlobalHotkeys()
-        self.hotkeys.activated.connect(self._on_global_hotkey)
+        self.hotkeys.activated.connect(self._on_global_hotkey, Qt.QueuedConnection)
         self.hotkeys_enabled = self.hotkeys.start()
 
     # ------------------------------------------------------------ arranque
@@ -66,6 +72,8 @@ class ScreenMarker:
         self._sync()
 
     def _raise_windows(self) -> None:
+        if QApplication.activeModalWidget() is not None:
+            return
         if self.overlay.isVisible():
             self.overlay.raise_()
         if self.toolbar.isVisible():
@@ -87,7 +95,7 @@ class ScreenMarker:
         bar.quit_requested.connect(self.quit)
 
     def _register_shortcuts(self) -> None:
-        bindings: list[tuple[str, object]] = [
+        combo_bindings: list[tuple[str, object]] = [
             ("Ctrl+Z", self.overlay.undo),
             ("Ctrl+Y", self.overlay.redo),
             ("Ctrl+Shift+Z", self.overlay.redo),
@@ -98,24 +106,40 @@ class ScreenMarker:
             ("Ctrl+Alt+B", self.overlay.cycle_board),
             ("Ctrl+Alt+S", self.save_screenshot),
             ("Ctrl+Alt+Q", self.quit),
+        ]
+        typing_bindings: list[tuple[str, object]] = [
             ("B", self.overlay.cycle_board),
             ("F", self._toggle_fill),
             ("[", lambda: self._step_width(-1)),
             ("]", lambda: self._step_width(+1)),
         ]
         for tool, _label, key in TOOL_ORDER:
-            bindings.append((key, lambda t=tool: self._select_tool(t)))
+            typing_bindings.append((key, lambda t=tool: self._select_tool(t)))
         for index, name in enumerate(PALETTE, start=1):
             if index <= 9:
-                bindings.append((str(index), lambda c=name: self._select_color(QColor(c))))
+                typing_bindings.append(
+                    (str(index), lambda c=name: self._select_color(QColor(c)))
+                )
 
         self._shortcuts = []
+        self._typing_shortcuts = []
         for host in (self.overlay, self.toolbar):
-            for sequence, handler in bindings:
+            for sequence, handler in combo_bindings:
                 shortcut = QShortcut(QKeySequence(sequence), host)
-                shortcut.setContext(Qt.ApplicationShortcut)
+                shortcut.setContext(Qt.WindowShortcut)
                 shortcut.activated.connect(handler)
                 self._shortcuts.append(shortcut)
+            for sequence, handler in typing_bindings:
+                shortcut = QShortcut(QKeySequence(sequence), host)
+                shortcut.setContext(Qt.WindowShortcut)
+                shortcut.activated.connect(handler)
+                self._shortcuts.append(shortcut)
+                self._typing_shortcuts.append(shortcut)
+
+    @Slot(bool)
+    def _on_editing_changed(self, editing: bool) -> None:
+        for shortcut in self._typing_shortcuts:
+            shortcut.setEnabled(not editing)
 
     # --------------------------------------------------------------- acciones
     def _select_tool(self, tool: Tool) -> None:
@@ -123,9 +147,6 @@ class ScreenMarker:
 
     def _select_color(self, color: QColor) -> None:
         self.overlay.set_color(color)
-        for index, name in enumerate(PALETTE):
-            if QColor(name) == color:
-                self.toolbar.color_group.button(index).setChecked(True)
 
     def _toggle_fill(self) -> None:
         self.toolbar.fill_button.toggle()
@@ -135,6 +156,9 @@ class ScreenMarker:
 
     def save_screenshot(self) -> None:
         """Oculta la interfaz, captura la pantalla y vuelve a pintar las anotaciones."""
+        if self._capturing:
+            return
+        self._capturing = True
         toolbar_was_visible = self.toolbar.isVisible()
         self.overlay.hide()
         self.toolbar.hide()
@@ -144,18 +168,21 @@ class ScreenMarker:
             try:
                 self.last_screenshot = self.overlay.save_screenshot(self.screenshot_dir)
             finally:
+                self._capturing = False
                 self.overlay.show()
+                self.overlay.reapply_passthrough()
                 self.overlay.raise_()
                 if toolbar_was_visible:
                     self.toolbar.show()
                     self.toolbar.raise_()
                 if self.last_screenshot is not None:
                     self.toolbar.status.setText(
-                        f"Captura guardada en {self.last_screenshot}"
+                        f"Captura guardada: {self.last_screenshot.name}"
                     )
 
-        QTimer.singleShot(300, grab)
+        QTimer.singleShot(250, grab)
 
+    @Slot(str)
     def _on_global_hotkey(self, action: str) -> None:
         handlers = {
             "toggle_passthrough": self.overlay.toggle_passthrough,
@@ -184,6 +211,8 @@ class ScreenMarker:
             self.overlay.color,
             self.overlay.passthrough,
             self.overlay.board_mode,
+            can_undo=self.overlay.can_undo,
+            can_redo=self.overlay.can_redo,
         )
 
 
@@ -193,7 +222,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description="Marcador para rayar la pantalla sobre cualquier ventana "
         "(Linux y Windows).",
     )
-    parser.add_argument("--color", default="#ff2d55", help="color inicial (hex o nombre)")
+    parser.add_argument(
+        "--color", default=PALETTE[0], help="color inicial (hex o nombre)"
+    )
     parser.add_argument("--width", type=int, default=4, help="grosor inicial del trazo")
     parser.add_argument(
         "--tool",
@@ -221,11 +252,12 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
 
+    width = max(1, min(24, args.width))
     marker = ScreenMarker(args.screenshot_dir)
     marker.overlay.set_color(QColor(args.color))
-    marker.overlay.set_width(args.width)
+    marker.overlay.set_width(width)
     marker.overlay.set_tool(Tool(args.tool))
-    marker.toolbar.width_slider.setValue(args.width)
+    marker.toolbar.width_slider.setValue(width)
     marker.show()
     if args.passthrough:
         marker.overlay.set_passthrough(True)

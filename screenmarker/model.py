@@ -58,6 +58,12 @@ class Annotation:
     points: list[QPointF] = field(default_factory=list)
     text: str = ""
     filled: bool = False
+    _cached_path: QPainterPath | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _cached_sig: tuple | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     # ------------------------------------------------------------------ utils
     @property
@@ -73,6 +79,7 @@ class Annotation:
 
     def font(self) -> QFont:
         font = QFont()
+        font.setFamilies(["Space Grotesk", "Segoe UI", "Ubuntu", "sans-serif"])
         font.setPointSizeF(max(10.0, 6.0 + self.width * 2.5))
         font.setBold(True)
         return font
@@ -88,10 +95,45 @@ class Annotation:
         pen.setJoinStyle(Qt.RoundJoin)
         return pen
 
+    def append_point(self, point: QPointF) -> None:
+        """Añade un punto actualizando incrementalmente la ruta en caché."""
+        if (
+            self._cached_path is not None
+            and self.tool in (Tool.PEN, Tool.HIGHLIGHTER)
+            and len(self.points) >= 2
+        ):
+            self.points.append(point)
+            self._cached_path.lineTo(point)
+            self._cached_sig = self._signature()
+        else:
+            self.points.append(point)
+            self._cached_path = None
+            self._cached_sig = None
+
+    def _signature(self) -> tuple:
+        if not self.points:
+            return (self.tool, 0, None, None, self.text, self.width)
+        p0 = self.points[0]
+        p1 = self.points[-1]
+        return (
+            self.tool,
+            len(self.points),
+            (p0.x(), p0.y()),
+            (p1.x(), p1.y()),
+            self.text,
+            self.width,
+        )
+
     # -------------------------------------------------------------- geometría
     def path(self) -> QPainterPath:
+        sig = self._signature()
+        if self._cached_path is not None and self._cached_sig == sig:
+            return self._cached_path
+
         path = QPainterPath()
         if not self.points:
+            self._cached_path = path
+            self._cached_sig = sig
             return path
         if self.tool in (Tool.PEN, Tool.HIGHLIGHTER):
             path.moveTo(self.points[0])
@@ -110,14 +152,24 @@ class Annotation:
             metrics = QFontMetricsF(self.font())
             size = metrics.size(0, self.text or " ")
             path.addRect(QRectF(self.start, size))
+
+        self._cached_path = path
+        self._cached_sig = sig
         return path
 
     def bounding_rect(self) -> QRectF:
         margin = self.pen().widthF() + 4
+        if self.tool is Tool.ARROW:
+            margin = max(margin, max(12.0, self.width * 5.0) + 4)
         return self.path().boundingRect().adjusted(-margin, -margin, margin, margin)
 
     def hits(self, point: QPointF, tolerance: float = 8.0) -> bool:
         """True si el punto toca la figura (usado por el borrador)."""
+        if not self.points:
+            return False
+        bounds = self.bounding_rect().adjusted(-tolerance, -tolerance, tolerance, tolerance)
+        if not bounds.contains(point):
+            return False
         if self.tool is Tool.TEXT:
             return self.path().boundingRect().adjusted(-4, -4, 4, 4).contains(point)
         stroker = QPainterPathStroker()
@@ -152,7 +204,7 @@ class Annotation:
         # Contorno oscuro para que el texto se lea sobre cualquier fondo.
         outline = QPainterPath()
         outline.addText(origin, font, self.text)
-        painter.setPen(QPen(QColor(0, 0, 0, 180), 3))
+        painter.setPen(QPen(QColor(15, 17, 21, 210), 3.5))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(outline)
         painter.setPen(Qt.NoPen)
