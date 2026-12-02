@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QLayout,
     QPushButton,
     QSlider,
     QToolButton,
@@ -138,6 +139,7 @@ class Toolbar(QWidget):
     board_requested = Signal()
     screenshot_requested = Signal()
     passthrough_requested = Signal()
+    hide_requested = Signal()
     quit_requested = Signal()
 
     def __init__(self) -> None:

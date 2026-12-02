@@ -36,12 +36,14 @@ class ScreenMarker(QObject):
         self.screenshot_dir = screenshot_dir
         self.overlay = Overlay()
         self.toolbar = Toolbar()
+        self.tray = Tray()
         self.last_screenshot: Path | None = None
         self._capturing = False
         self._shortcuts: list[QShortcut] = []
         self._typing_shortcuts: list[QShortcut] = []
 
         self._connect_toolbar()
+        self._connect_tray()
         self._register_shortcuts()
         self.overlay.state_changed.connect(self._sync)
         self.overlay.editing_changed.connect(self._on_editing_changed)
@@ -63,8 +65,10 @@ class ScreenMarker(QObject):
         self.overlay.show()
         self.overlay.raise_()
         self.overlay.activateWindow()
+        self.tray.show()
         self.toolbar.show()
         self.toolbar.raise_()
+        self.tray.sync(True)
         screen = QGuiApplication.primaryScreen().availableGeometry()
         self.toolbar.move(
             screen.right() - self.toolbar.width() - 24, screen.top() + 60
@@ -92,7 +96,17 @@ class ScreenMarker(QObject):
         bar.board_requested.connect(overlay.cycle_board)
         bar.screenshot_requested.connect(self.save_screenshot)
         bar.passthrough_requested.connect(overlay.toggle_passthrough)
+        bar.hide_requested.connect(self.hide_toolbar)
         bar.quit_requested.connect(self.quit)
+
+    def _connect_tray(self) -> None:
+        tray, overlay = self.tray, self.overlay
+        tray.toggle_toolbar_requested.connect(self.toggle_toolbar)
+        tray.passthrough_requested.connect(overlay.toggle_passthrough)
+        tray.board_requested.connect(overlay.cycle_board)
+        tray.clear_requested.connect(overlay.clear)
+        tray.screenshot_requested.connect(self.save_screenshot)
+        tray.quit_requested.connect(self.quit)
 
     def _register_shortcuts(self) -> None:
         combo_bindings: list[tuple[str, object]] = [
@@ -105,6 +119,7 @@ class ScreenMarker(QObject):
             ("Ctrl+Alt+D", self.overlay.toggle_passthrough),
             ("Ctrl+Alt+B", self.overlay.cycle_board),
             ("Ctrl+Alt+S", self.save_screenshot),
+            ("Ctrl+Alt+M", self.toggle_toolbar),
             ("Ctrl+Alt+Q", self.quit),
         ]
         typing_bindings: list[tuple[str, object]] = [
@@ -147,6 +162,37 @@ class ScreenMarker(QObject):
 
     def _select_color(self, color: QColor) -> None:
         self.overlay.set_color(color)
+
+    def hide_toolbar(self) -> None:
+        """Oculta la barra por completo; queda accesible desde la bandeja."""
+        if not self.tray.isVisible() and not self.hotkeys_enabled:
+            # Sin bandeja ni atajos globales no habría forma de recuperarla.
+            self.toolbar.status.setText(
+                "No hay bandeja del sistema disponible: la barra no puede ocultarse."
+            )
+            return
+        self.toolbar.hide()
+        self.tray.sync(False)
+        if not self._tray_hint_shown and self.tray.isVisible():
+            self._tray_hint_shown = True
+            self.tray.showMessage(
+                "ScreenMarker sigue activo",
+                "La barra está oculta. Usa el icono de la bandeja o Ctrl+Alt+M "
+                "para volver a mostrarla.",
+                self.tray.icon(),
+                4000,
+            )
+
+    def show_toolbar(self) -> None:
+        self.toolbar.show()
+        self.toolbar.raise_()
+        self.tray.sync(True)
+
+    def toggle_toolbar(self) -> None:
+        if self.toolbar.isVisible():
+            self.hide_toolbar()
+        else:
+            self.show_toolbar()
 
     def _toggle_fill(self) -> None:
         self.toolbar.fill_button.toggle()
@@ -191,6 +237,7 @@ class ScreenMarker(QObject):
             "redo": self.overlay.redo,
             "board": self.overlay.cycle_board,
             "screenshot": self.save_screenshot,
+            "toolbar": self.toggle_toolbar,
             "quit": self.quit,
         }
         handler = handlers.get(action)
@@ -200,6 +247,7 @@ class ScreenMarker(QObject):
     def quit(self) -> None:
         self._keep_on_top.stop()
         self.hotkeys.stop()
+        self.tray.hide()
         self.overlay.close()
         self.toolbar.close()
         QApplication.quit()
