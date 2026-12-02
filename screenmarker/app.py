@@ -15,6 +15,7 @@ from .model import Tool
 from .overlay import Overlay
 from .theme import PALETTE
 from .toolbar import TOOL_ORDER, Toolbar
+from .tray import Tray
 
 APP_NAME = "ScreenMarker"
 
@@ -39,6 +40,7 @@ class ScreenMarker(QObject):
         self.tray = Tray()
         self.last_screenshot: Path | None = None
         self._capturing = False
+        self._tray_hint_shown = False
         self._shortcuts: list[QShortcut] = []
         self._typing_shortcuts: list[QShortcut] = []
 

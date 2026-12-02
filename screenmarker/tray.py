@@ -8,15 +8,15 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 
 def build_icon() -> QIcon:
-    """Icono dibujado en memoria: un trazo rojo sobre un cuadro oscuro."""
+    """Icono dibujado en memoria con la paleta del sistema de diseño."""
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing, True)
-    painter.setBrush(QColor(24, 24, 28, 235))
-    painter.setPen(QPen(QColor(255, 255, 255, 90), 3))
+    painter.setBrush(QColor("#0F1115"))
+    painter.setPen(QPen(QColor("#2D7DFF"), 3))
     painter.drawRoundedRect(QRectF(4, 4, 56, 56), 14, 14)
-    painter.setPen(QPen(QColor("#ff2d55"), 9, Qt.SolidLine, Qt.RoundCap))
+    painter.setPen(QPen(QColor("#FF8A4C"), 8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     painter.drawPolyline(
         [QPointF(16, 44), QPointF(28, 22), QPointF(38, 40), QPointF(48, 20)]
     )
