@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QLineEdit, QWidget
 
 from .model import Annotation, Tool
 from .passthrough import create_click_through
-from .theme import ACCENT, BG, BORDER, PALETTE, SURFACE, TEXT, WARM
+from .theme import ACCENT, BG, PALETTE, SURFACE, WARM
 
 BOARD_MODES = ("off", "dark", "light")
 BOARD_COLORS = {

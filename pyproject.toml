@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "screenmarker"
-version = "1.0.0"
+version = "1.3.0"
 description = "Marcador para rayar la pantalla sobre cualquier ventana (Linux y Windows)"
 readme = "README.md"
 requires-python = ">=3.10"
